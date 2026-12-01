@@ -1,11 +1,13 @@
 package io.opentv.live.ui
 
+import android.animation.ObjectAnimator
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.view.LayoutInflater
 import android.view.View
+import android.view.animation.LinearInterpolator
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -16,6 +18,15 @@ import androidx.recyclerview.widget.RecyclerView
 import io.opentv.live.App
 import io.opentv.live.R
 import io.opentv.live.data.Channel
+import io.opentv.live.data.StreamProbe
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.launch
 
 /**
  * 频道页：顶部标题 + 分类下拉 + 搜索/随机/刷新，下方为 4 列缩略图网格。
@@ -25,6 +36,13 @@ class ChannelListView(context: Context) : LinearLayout(context) {
     var onPlay: ((Channel) -> Unit)? = null
     var onRefreshRequest: (() -> Unit)? = null
     var onOpenSources: (() -> Unit)? = null
+    /** 焦点落到某个频道卡片（或其预览图就绪）时回调，驱动液态玻璃背景 */
+    var onFocusChannel: ((Channel) -> Unit)? = null
+    private var lastFocused: Channel? = null
+    /** 线路检测的协程作用域：页面隐藏或进入播放页时取消，避免和播放抢带宽 */
+    private val netScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    /** 正在检测的卡片 id，防止滚动时重复发起 */
+    private val probing = HashSet<String>()
 
     private val repo = App.get().channels
     private val prefs = App.get().prefs
@@ -32,7 +50,6 @@ class ChannelListView(context: Context) : LinearLayout(context) {
     private val channelList: RecyclerView
     private val title: TextView
     private val subtitle: TextView
-    private val btnCategory: TextView
     private val emptyPanel: View
     private val emptyTitle: TextView
     private val emptyDesc: TextView
@@ -42,7 +59,11 @@ class ChannelListView(context: Context) : LinearLayout(context) {
 
     /** 后台抓首帧，给小窗口生成预览图 */
     private val capturer: PreviewCapturer? = (context as? android.app.Activity)?.let { activity ->
-        PreviewCapturer(activity) { id -> channelAdapter.notifyChannel(id) }
+        PreviewCapturer(activity) { id ->
+            channelAdapter.notifyChannel(id)
+            // 当前焦点频道的首帧刚抓到时，背景立即换成真实画面
+            lastFocused?.takeIf { it.id == id }?.let { onFocusChannel?.invoke(it) }
+        }
     }
 
     private var selectedKey = KEY_ALL
@@ -55,6 +76,8 @@ class ChannelListView(context: Context) : LinearLayout(context) {
     private var appliedSpan = 0
     /** 上次 refresh 时的分类 key，用于判断是否需要恢复滚动位置 */
     private var lastRefreshCategory: String? = null
+    /** 刷新按钮的旋转动画，刷新进行中持续转动 */
+    private var refreshSpin: ObjectAnimator? = null
 
     init {
         orientation = VERTICAL
@@ -63,7 +86,6 @@ class ChannelListView(context: Context) : LinearLayout(context) {
         channelList = findViewById(R.id.channelList)
         title = findViewById(R.id.title)
         subtitle = findViewById(R.id.subtitle)
-        btnCategory = findViewById(R.id.btnCategory)
         emptyPanel = findViewById(R.id.emptyPanel)
         emptyTitle = findViewById(R.id.emptyTitle)
         emptyDesc = findViewById(R.id.emptyDesc)
@@ -72,6 +94,10 @@ class ChannelListView(context: Context) : LinearLayout(context) {
         Ui.focusScale(emptyAction)
 
         channelList.adapter = channelAdapter
+        channelAdapter.onFocused = { channel ->
+            lastFocused = channel
+            onFocusChannel?.invoke(channel)
+        }
         channelList.itemAnimator = null
         channelList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
@@ -82,14 +108,7 @@ class ChannelListView(context: Context) : LinearLayout(context) {
             enqueueVisiblePreviews()
         }
 
-        btnCategory.setOnClickListener { showCategoryDialog() }
-        findViewById<TextView>(R.id.btnRandom).setOnClickListener {
-            visibleChannels.randomOrNull()?.let { onPlay?.invoke(it) }
-                ?: Toast.makeText(context, "当前分类没有频道", Toast.LENGTH_SHORT).show()
-        }
         findViewById<ImageView>(R.id.btnRefresh).setOnClickListener { onRefreshRequest?.invoke() }
-        Ui.focusScale(findViewById(R.id.btnRandom))
-        Ui.focusScale(findViewById(R.id.btnCategory))
 
         refresh()
     }
@@ -189,6 +208,28 @@ class ChannelListView(context: Context) : LinearLayout(context) {
         val from = (first - nearby).coerceAtLeast(0)
         val to = (last + nearby).coerceAtMost(visibleChannels.lastIndex)
         capturer?.enqueue(visibleChannels.subList(from, to + 1))
+        // 只检测当前屏幕内的卡片，不一启动就扫全部频道
+        val vFrom = first.coerceIn(0, visibleChannels.lastIndex)
+        val vTo = last.coerceIn(vFrom, visibleChannels.lastIndex)
+        probeVisible(visibleChannels.subList(vFrom, vTo + 1))
+    }
+
+    /** 刷新进行中让刷新图标持续旋转，结束后归位 */
+    fun setRefreshing(on: Boolean) {
+        val icon = findViewById<ImageView>(R.id.btnRefresh)
+        if (on) {
+            if (refreshSpin?.isRunning == true) return
+            refreshSpin = ObjectAnimator.ofFloat(icon, View.ROTATION, 0f, 360f).apply {
+                duration = 900
+                repeatCount = ObjectAnimator.INFINITE
+                interpolator = LinearInterpolator()
+                start()
+            }
+        } else {
+            refreshSpin?.cancel()
+            refreshSpin = null
+            icon.rotation = 0f
+        }
     }
 
     /** 焦点是否在频道网格内；头部按钮区按上键时要回导航胶囊，网格内仍交给系统逐级上移 */
@@ -202,6 +243,7 @@ class ChannelListView(context: Context) : LinearLayout(context) {
             enqueueVisiblePreviews()
         } else {
             capturer?.stop()
+            stopNetProbes()
         }
     }
 
@@ -212,11 +254,14 @@ class ChannelListView(context: Context) : LinearLayout(context) {
             enqueueVisiblePreviews()
         } else {
             capturer?.stop()
+            stopNetProbes()
         }
     }
 
     override fun onDetachedFromWindow() {
         capturer?.release()
+        netScope.cancel()
+        refreshSpin?.cancel()
         super.onDetachedFromWindow()
     }
 
@@ -309,8 +354,6 @@ class ChannelListView(context: Context) : LinearLayout(context) {
             selectedKey == KEY_ALL -> "全部频道"
             else -> selectedKey
         }
-        btnCategory.visibility = if (favoritesOnly) View.GONE else View.VISIBLE
-        btnCategory.text = "频道分类：" + if (selectedKey == KEY_ALL) "全部频道" else selectedKey
         subtitle.text = if (favoritesOnly) "共 ${list.size} 个收藏" else "共 ${list.size} 个频道"
 
         val empty = list.isEmpty()
@@ -351,8 +394,39 @@ class ChannelListView(context: Context) : LinearLayout(context) {
         emptyAction.text = if (repo.sources.isEmpty()) "添加播放源" else "管理播放源"
     }
 
+    /** 线路检测：只在网格模式且开启网络检测时进行；每张卡片最多检测前 3 个来源 */
+    private fun probeVisible(list: List<Channel>) {
+        if (!prefs.netInfoEnabled || !prefs.gridMode) return
+        list.forEach { c ->
+            val targets = c.allVariants.take(3)
+            val done = targets.all { StreamProbe.cached(it.url) != null } &&
+                targets.all { StreamProbe.cachedFamily(it.url) != null }
+            if (done) return@forEach
+            if (!probing.add(c.id)) return@forEach
+            netScope.launch {
+                try {
+                    targets.map { v ->
+                        async {
+                            StreamProbe.probe(v.url)
+                            StreamProbe.family(v.url)
+                        }
+                    }.awaitAll()
+                    channelAdapter.notifyChannels(setOf(c.id))
+                } finally {
+                    probing.remove(c.id)
+                }
+            }
+        }
+    }
+
+    /** 页面隐藏或进入播放页时停止检测 */
+    private fun stopNetProbes() {
+        netScope.coroutineContext.cancelChildren()
+        probing.clear()
+    }
+
     private fun showChannelMenu(channel: Channel) {
-        val faved = prefs.isFavorite(channel.id)
+        val faved = prefs.isFavorite(channel.favKey)
         val items = arrayOf(
             "播放",
             if (faved) "取消收藏" else "收藏该频道",
@@ -365,7 +439,7 @@ class ChannelListView(context: Context) : LinearLayout(context) {
                 when (which) {
                     0 -> onPlay?.invoke(channel)
                     1 -> {
-                        val added = prefs.toggleFavorite(channel.id)
+                        val added = prefs.toggleFavorite(channel.favKey)
                         Toast.makeText(context, if (added) "已加入收藏" else "已取消收藏", Toast.LENGTH_SHORT).show()
                         refresh()
                     }

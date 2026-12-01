@@ -128,10 +128,18 @@ class SettingsView(context: Context) : LinearLayout(context) {
             prefs.filterAvs = checked
             applyFilterAndNotify()
         }
+        switchRow("合并同名频道", "关闭后同名频道各自显示，不再聚合多个地址", prefs.mergeSameName) { checked ->
+            prefs.mergeSameName = checked
+            applyFilterAndNotify()
+        }
         switchRow("频道网格视图", "关闭后使用单列列表", prefs.gridMode) { checked ->
             prefs.gridMode = checked
             onChanged?.invoke()
             refresh()
+        }
+        switchRow("显示网络检测信息", "连接速度 · IPv4/IPv6", prefs.netInfoEnabled) { checked ->
+            prefs.netInfoEnabled = checked
+            onChanged?.invoke()
         }
         row("管理播放源", "${repo.sources.size} 个源") { onOpenSources?.invoke() }
 

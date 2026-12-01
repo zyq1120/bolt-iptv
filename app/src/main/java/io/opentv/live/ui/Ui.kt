@@ -11,6 +11,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import io.opentv.live.R
+import io.opentv.live.data.StreamProbe
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -157,11 +158,27 @@ object Ui {
             )
         }
 
-    fun focusScale(view: View, scale: Float = 1.03f) {
+    fun focusScale(view: View, scale: Float = 1.03f, onFocus: ((Boolean) -> Unit)? = null) {
         view.setOnFocusChangeListener { v, hasFocus ->
             val s = if (hasFocus) scale else 1f
             v.animate().scaleX(s).scaleY(s).setDuration(140).start()
             v.elevation = if (hasFocus) dp(v.context, 10f) else 0f
+            onFocus?.invoke(hasFocus)
+        }
+    }
+
+    /** 连接速度圆点：绿 / 黄 / 红，带白色描边便于在画面上看清；未检测返回 null（不显示） */
+    fun speedDot(context: Context, level: StreamProbe.Level): GradientDrawable? {
+        val color = when (level) {
+            StreamProbe.Level.GOOD -> 0xFF2EBD6B.toInt()
+            StreamProbe.Level.FAIR -> 0xFFF5B82E.toInt()
+            StreamProbe.Level.BAD -> 0xFFE5484D.toInt()
+            StreamProbe.Level.UNKNOWN -> return null
+        }
+        return GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+            setStroke(dpi(context, 1.5f), 0xFFFFFFFF.toInt())
         }
     }
 

@@ -18,6 +18,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -63,8 +64,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var clock: TextView
     private lateinit var dateText: TextView
     private lateinit var techInfo: TextView
-    private lateinit var nowTitle: TextView
-    private lateinit var nowTime: TextView
+    private lateinit var epgStrip: LinearLayout
     private lateinit var progress: ProgressBar
     private lateinit var sidePanel: View
     private lateinit var sideList: RecyclerView
@@ -76,6 +76,7 @@ class PlayerActivity : AppCompatActivity() {
     private var sideCatsBuilt = false
     private lateinit var numberBadge: TextView
     private lateinit var toastText: TextView
+    private lateinit var channelHint: TextView
     private lateinit var actions: LinearLayout
 
     private val handler = Handler(Looper.getMainLooper())
@@ -104,6 +105,11 @@ class PlayerActivity : AppCompatActivity() {
     private var spareChannelId: String? = null
 
     private val preloadTask = Runnable { startPreload() }
+
+    /** 当前频道本轮已失败的来源地址，换源时跳过；用户主动换台时清空 */
+    private val failedUrls = HashSet<String>()
+    /** 当前正在播放的地址，出错时记入 failedUrls */
+    private var playingUrl: String? = null
 
     /** 挂在当前活动播放器上；换台接管时要在新旧播放器间转移 */
     private val playerListener = object : Player.Listener {
@@ -167,6 +173,17 @@ class PlayerActivity : AppCompatActivity() {
 
         override fun onPlayerError(error: PlaybackException) {
             hideLoading()
+            val channel = current
+            val failed = playingUrl
+            if (channel != null && failed != null) {
+                failedUrls.add(failed)
+                // 聚合卡片还有没试过的来源：直接换下一个，不计入重试次数
+                if (repo.orderedUrls(channel).any { it !in failedUrls }) {
+                    showToast("当前线路失败，切换备用线路")
+                    handler.postDelayed({ tune(channel, false, TuneReason.ERROR_RETRY) }, 300)
+                    return
+                }
+            }
             if (retryCount < 2) {
                 retryCount++
                 showToast("连接中断，正在重试（$retryCount/2）")
@@ -195,14 +212,14 @@ class PlayerActivity : AppCompatActivity() {
         clock = findViewById(R.id.clock)
         dateText = findViewById(R.id.dateText)
         techInfo = findViewById(R.id.techInfo)
-        nowTitle = findViewById(R.id.nowTitle)
-        nowTime = findViewById(R.id.nowTime)
+        epgStrip = findViewById(R.id.epgStrip)
         progress = findViewById(R.id.progress)
         sidePanel = findViewById(R.id.sidePanel)
         sideList = findViewById(R.id.sideList)
         sideCats = findViewById(R.id.sideCats)
         numberBadge = findViewById(R.id.numberBadge)
         toastText = findViewById(R.id.toastText)
+        channelHint = findViewById(R.id.channelHint)
         actions = findViewById(R.id.actions)
 
         sideList.layoutManager = LinearLayoutManager(this)
@@ -257,13 +274,11 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun buildActions() {
         actions.removeAllViews()
+        // 常用操作留在按钮区；低频操作（音轨、画面比例、播放信息、重新连接）收进「更多」
         listOf(
             "频道列表" to { toggleSide() },
-            "音轨" to { showAudioTracks() },
-            "画面比例" to { cycleAspect() },
-            "播放信息" to { showPlayInfo() },
             "收藏" to { toggleFavorite() },
-            "刷新" to { current?.let { tune(it, true, TuneReason.STARTUP) } }
+            "更多" to { hideBars(); showPlayMenu() }
         ).forEach { (label, action) ->
             val tv = Ui.actionButton(this, label)
             tv.setOnClickListener { action() }
@@ -299,9 +314,17 @@ class PlayerActivity : AppCompatActivity() {
             .build()
     }
 
+    /** 本次要播的地址：只对当前频道跳过本轮已失败的来源；其它频道（如预热）直接取最快地址 */
+    private fun pickUrl(channel: Channel): String {
+        val fallback = repo.playUrlFor(channel)
+        if (channel.id != current?.id) return fallback
+        return repo.orderedUrls(channel).firstOrNull { it !in failedUrls } ?: fallback
+    }
+
     /** 按频道构造媒体源；组播原始地址等不支持的返回 null */
     private fun createMediaSource(channel: Channel): MediaSource? {
-        val url = channel.url.trim()
+        // 聚合卡片按检测结果取最快可用的来源；未聚合时就是本频道地址
+        val url = pickUrl(channel).trim()
         if (url.startsWith("rtp://") || url.startsWith("udp://") || url.startsWith("rtsp://")) return null
         val source = repo.sources.firstOrNull { it.id == channel.sourceId }
         val headers = HashMap<String, String>()
@@ -332,7 +355,12 @@ class PlayerActivity : AppCompatActivity() {
         tuneReason = reason
         current = channel
         prefs.lastChannelId = channel.id
-        retryCount = 0
+        if (reason != TuneReason.ERROR_RETRY) {
+            // 用户主动换台才清空失败记录和重试次数；错误重试和换源沿用，避免无限循环
+            retryCount = 0
+            failedUrls.clear()
+        }
+        playingUrl = pickUrl(channel)
         errorText.visibility = View.GONE
         digits.setLength(0)
         handler.removeCallbacks(preloadTask)
@@ -340,8 +368,8 @@ class PlayerActivity : AppCompatActivity() {
         updateBars()
         sideAdapter.submit(sideChannels(), channel.id)
         sideList.post { sideAdapter.scrollTo(id = channel.id) }
-        // 换台后短暂亮出信息条，3 秒后自动收起
-        if (!sideVisible) showBars(focusActions = false)
+        // 换台只短暂亮出台号提示，不弹出完整信息面板；按确认键或点击画面再展开
+        if (!sideVisible) showChannelHint(channel)
 
         val url = channel.url.trim()
         if (url.startsWith("rtp://") || url.startsWith("udp://") || url.startsWith("rtsp://")) {
@@ -562,22 +590,65 @@ class PlayerActivity : AppCompatActivity() {
         else -> null
     }
 
+    /** 节目条：上一个 / 当前 / 下一个，当前项加宽并高亮；进度条在其下方 */
     private fun updateEpgProgress() {
         val c = current ?: return
-        val (now, next) = epg.nowNext(c)
-        if (now == null) {
-            nowTitle.text = "暂无节目信息"
-            nowTime.text = ""
+        val list = epg.programsFor(c)
+        val now = System.currentTimeMillis()
+        val idx = list.indexOfFirst { it.stop > now && it.start <= now }
+        epgStrip.removeAllViews()
+        if (idx < 0) {
+            epgStrip.addView(buildEpgCell(null, 1f, isNow = true))
             progress.visibility = View.GONE
             return
         }
+        val cur = list[idx]
+        epgStrip.addView(buildEpgCell(list.getOrNull(idx - 1), 1f, isNow = false))
+        epgStrip.addView(buildEpgCell(cur, 1.4f, isNow = true))
+        epgStrip.addView(buildEpgCell(list.getOrNull(idx + 1), 1f, isNow = false))
         progress.visibility = View.VISIBLE
-        nowTitle.text = now.title
-        val range = "${Ui.hhmm(now.start)} - ${Ui.hhmm(now.stop)}"
-        nowTime.text = next?.let { "$range · 接下来 ${Ui.hhmm(it.start)} ${it.title}" } ?: range
-        val total = (now.stop - now.start).coerceAtLeast(1)
-        val pos = (System.currentTimeMillis() - now.start).coerceIn(0, total)
+        val total = (cur.stop - cur.start).coerceAtLeast(1)
+        val pos = (now - cur.start).coerceIn(0, total)
         progress.progress = (pos * 1000 / total).toInt()
+    }
+
+    private fun buildEpgCell(p: Program?, weight: Float, isNow: Boolean): LinearLayout {
+        fun dp(v: Float): Int = Ui.dp(this, v).toInt()
+        val cell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(10f).toFloat()
+                setColor(if (isNow) 0x385B9DFF else 0x14FFFFFF)
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight).apply {
+                marginEnd = dp(8f)
+            }
+        }
+        val time = TextView(this).apply {
+            text = p?.let { "${Ui.hhmm(it.start)} - ${Ui.hhmm(it.stop)}" } ?: ""
+            textSize = 11f
+            setTextColor(0xFF9AA3AF.toInt())
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val title = TextView(this).apply {
+            text = p?.title ?: if (isNow) "暂无节目信息" else ""
+            textSize = if (isNow) 15f else 13f
+            setTextColor(
+                ContextCompat.getColor(
+                    this@PlayerActivity,
+                    if (isNow) R.color.text_primary else R.color.text_secondary
+                )
+            )
+            typeface = if (isNow) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(2f), 0, 0)
+        }
+        cell.addView(time)
+        cell.addView(title)
+        return cell
     }
 
     private fun showBars(focusActions: Boolean = true) {
@@ -851,6 +922,16 @@ class PlayerActivity : AppCompatActivity() {
 
     private val toastRunnable = Runnable { toastText.visibility = View.GONE }
 
+    /** 换台时在顶部短暂显示台号和名称，2 秒后收起；不占用底部信息面板 */
+    private fun showChannelHint(channel: Channel) {
+        channelHint.text = "${String.format(Locale.CHINA, "%03d", channel.number)}  ${channel.name}"
+        channelHint.visibility = View.VISIBLE
+        handler.removeCallbacks(channelHintRunnable)
+        handler.postDelayed(channelHintRunnable, 2000)
+    }
+
+    private val channelHintRunnable = Runnable { channelHint.visibility = View.GONE }
+
     private fun showAudioTracks() {
         val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
         if (groups.isEmpty()) {
@@ -1109,16 +1190,14 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun showPlayMenu() {
-        val items = arrayOf("频道列表", "音轨切换", "画面比例", "播放信息", "收藏 / 取消收藏", "重新连接")
+        val items = arrayOf("音轨切换", "画面比例", "播放信息", "重新连接")
         AlertDialog.Builder(this, R.style.Theme_FreeTV_Dialog)
             .setTitle("更多")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> toggleSide()
-                    1 -> showAudioTracks()
-                    2 -> cycleAspect()
-                    3 -> showPlayInfo()
-                    4 -> toggleFavorite()
+                    0 -> showAudioTracks()
+                    1 -> cycleAspect()
+                    2 -> showPlayInfo()
                     else -> current?.let { tune(it, true) }
                 }
             }

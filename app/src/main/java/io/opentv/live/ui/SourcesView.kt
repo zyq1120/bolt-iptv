@@ -86,17 +86,12 @@ class SourcesView(context: Context) : LinearLayout(context) {
     private fun showQrDialog() {
         qrServer?.stop()
         val server = SourceWebServer(
-            onAddUrl = { name, url, epg ->
-                registerSource(
-                    Source(
-                        id = UUID.randomUUID().toString(),
-                        name = name.ifBlank { "订阅源 ${repo.sources.size + 1}" },
-                        url = url,
-                        epgUrl = epg
-                    )
-                )
+            onAddUrls = { entries ->
+                registerSources(entries.map { (name, url, epg) ->
+                    Source(id = UUID.randomUUID().toString(), name = name, url = url, epgUrl = epg)
+                })
             },
-            onAddFile = { name, content -> importUploadedFile(name, content) }
+            onAddFiles = { files -> importUploadedFiles(files) }
         )
         if (!server.start()) {
             Toast.makeText(context, "局域网服务启动失败，请改用「添加订阅地址」", Toast.LENGTH_LONG).show()
@@ -172,39 +167,52 @@ class SourcesView(context: Context) : LinearLayout(context) {
         dialog.show()
     }
 
-    /** 入库并刷新界面，可在任意线程调用 */
-    private fun registerSource(source: Source) {
+    /**
+     * 批量入库并刷新界面，可在任意线程调用。
+     * 整批只刷新一次、只弹一次提示；名称为空的源按序号自动命名。
+     */
+    private fun registerSources(sources: List<Source>) {
+        if (sources.isEmpty()) return
         post {
-            repo.upsertSource(source)
+            val start = repo.sources.size
+            sources.forEachIndexed { i, s ->
+                val named = if (s.name.isBlank()) s.copy(name = "订阅源 ${start + i + 1}") else s
+                repo.upsertSource(named)
+            }
             refresh()
             onChanged?.invoke()
             onRefreshRequest?.invoke()
-            Toast.makeText(context, "已添加：${source.name}", Toast.LENGTH_SHORT).show()
+            val msg = if (sources.size == 1) "已添加：${sources[0].name}" else "已添加 ${sources.size} 个播放源"
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             qrDialog?.dismiss()
         }
     }
 
-    /** 把手机上传的 m3u / txt 内容落盘成本地播放列表 */
-    private fun importUploadedFile(name: String, content: String): Boolean {
-        return try {
-            val dir = File(context.filesDir, "imports").apply { mkdirs() }
-            val safe = name.ifBlank { "手机上传" }
-                .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                .take(40)
-            val file = File(dir, "${safe}_${System.currentTimeMillis()}.m3u")
-            file.writeText(content)
-            registerSource(
-                Source(
-                    id = UUID.randomUUID().toString(),
-                    name = safe,
-                    url = "file://${file.absolutePath}",
-                    kind = Source.KIND_FILE
+    /** 把手机上传的一批 m3u / txt 内容落盘成本地播放列表，返回保存成功的数量 */
+    private fun importUploadedFiles(files: List<Pair<String, String>>): Int {
+        val dir = File(context.filesDir, "imports").apply { mkdirs() }
+        val sources = ArrayList<Source>()
+        files.forEach { (name, content) ->
+            try {
+                val safe = name.ifBlank { "手机上传" }
+                    .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                    .take(40)
+                val file = File(dir, "${safe}_${System.currentTimeMillis()}_${sources.size}.m3u")
+                file.writeText(content)
+                sources.add(
+                    Source(
+                        id = UUID.randomUUID().toString(),
+                        name = safe,
+                        url = "file://${file.absolutePath}",
+                        kind = Source.KIND_FILE
+                    )
                 )
-            )
-            true
-        } catch (e: Exception) {
-            false
+            } catch (e: Exception) {
+                // 单个文件失败不影响同批其它文件
+            }
         }
+        registerSources(sources)
+        return sources.size
     }
 
     private fun onFilePicked(uri: Uri) {

@@ -31,6 +31,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var content: android.widget.FrameLayout
     private lateinit var navPill: android.widget.FrameLayout
     private lateinit var navCursor: View
+    private lateinit var backdrop: android.widget.ImageView
+    private lateinit var backdropScrim: View
     private lateinit var splash: View
     private lateinit var navItems: List<LinearLayout>
     /** 顶部导航游标的滑动动画，连续切换时先取消上一段 */
@@ -54,6 +56,8 @@ class MainActivity : AppCompatActivity() {
         content = findViewById(R.id.content)
         navPill = findViewById(R.id.navPill)
         navCursor = findViewById(R.id.navCursor)
+        backdrop = findViewById(R.id.backdrop)
+        backdropScrim = findViewById(R.id.backdropScrim)
         splash = findViewById(R.id.splash)
         navItems = listOf(
             findViewById(R.id.navChannels),
@@ -66,6 +70,7 @@ class MainActivity : AppCompatActivity() {
             onPlay = { openPlayer(it) }
             onRefreshRequest = { refreshAll(manual = true) }
             onOpenSources = { switchTab(TAB_SOURCES) }
+            onFocusChannel = { GlassBackdrop.show(backdrop, backdropScrim, it.id) }
         }
         epgView = EpgView(this).apply {
             onPlay = { openPlayer(it) }
@@ -197,6 +202,9 @@ class MainActivity : AppCompatActivity() {
         if (fromNav && suppressAutoSwitch) return
         suppressAutoSwitch = true
         currentTab = tab
+        // 频道页的标题行要和导航胶囊同一行，所以这里不留顶部空白；其余页面让出 64dp 给胶囊
+        val channelPage = tab == TAB_CHANNELS || tab == TAB_FAVORITES
+        content.setPadding(0, if (channelPage) 0 else Ui.dpi(this, 64f), 0, 0)
         channelView.setFavoritesOnly(tab == TAB_FAVORITES)
         channelView.visibility =
             if (tab == TAB_CHANNELS || tab == TAB_FAVORITES) View.VISIBLE else View.GONE
@@ -272,7 +280,8 @@ class MainActivity : AppCompatActivity() {
             return
         }
         refreshJob?.cancel()
-        refreshJob = scope.launch {
+        if (!silent) channelView.setRefreshing(true)
+        val job = scope.launch {
             if (!silent) showStatus("正在更新播放源…")
             val result = App.get().channels.refreshAll { msg ->
                 // 进度回调发生在 IO 线程，切回主线程再更新 UI
@@ -287,6 +296,13 @@ class MainActivity : AppCompatActivity() {
                     result.ok > 0 -> showStatus("${result.ok} 个源更新成功，${result.failed} 个失败（已保留旧列表）")
                     else -> showStatus("更新失败：${App.get().channels.sources.firstOrNull()?.lastError.orEmpty()}")
                 }
+            }
+        }
+        refreshJob = job
+        // 刷新结束（成功、失败或被取代）都要停止旋转；被新任务取代时不能停掉新任务的动画
+        job.invokeOnCompletion {
+            runOnUiThread {
+                if (refreshJob === job || refreshJob?.isActive != true) channelView.setRefreshing(false)
             }
         }
     }

@@ -29,6 +29,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("filter_avs", false)
         set(value) = sp.edit().putBoolean("filter_avs", value).apply()
 
+    /** 同名频道是否合并成一张卡片（聚合）；关闭后各来源的同名频道各自显示，默认开启 */
+    var mergeSameName: Boolean
+        get() = sp.getBoolean("merge_same_name", true)
+        set(value) = sp.edit().putBoolean("merge_same_name", value).apply()
+
     /** 换台时保留上一画面 */
     var keepLastFrame: Boolean
         get() = sp.getBoolean("keep_last_frame", true)
@@ -48,6 +53,16 @@ class Prefs(context: Context) {
     var gridMode: Boolean
         get() = sp.getBoolean("grid_mode", true)
         set(value) = sp.edit().putBoolean("grid_mode", value).apply()
+
+    /** 是否显示网络检测信息：连接速度圆点、IPv4/IPv6 标签（聚合标记不受此开关影响） */
+    var netInfoEnabled: Boolean
+        get() = sp.getBoolean("net_info", true)
+        set(value) = sp.edit().putBoolean("net_info", value).apply()
+
+    /** 收藏是否已从「频道 id」迁移为「规范化名称」（只迁移一次） */
+    var favKeysMigrated: Boolean
+        get() = sp.getBoolean("fav_keys_v2", false)
+        set(value) = sp.edit().putBoolean("fav_keys_v2", value).apply()
 
     /** 上次选中的分组（空串表示"全部"） */
     var selectedGroup: String
@@ -95,6 +110,11 @@ class Prefs(context: Context) {
         }
         sp.edit().putStringSet("favorites", set).apply()
         return added
+    }
+
+    /** 整体替换收藏集合，用于收藏迁移 */
+    fun replaceFavorites(keys: Set<String>) {
+        sp.edit().putStringSet("favorites", HashSet(keys)).apply()
     }
 
     companion object {

@@ -13,9 +13,11 @@ import androidx.recyclerview.widget.RecyclerView
 import io.opentv.live.App
 import io.opentv.live.R
 import io.opentv.live.data.Channel
+import io.opentv.live.data.StreamProbe
 
 /**
  * 频道卡片适配器，支持网格与列表两种排版。
+ * 收藏与聚合都按 Channel.favKey（规范化名称）判断。
  */
 class ChannelAdapter(
     private val context: Context,
@@ -27,9 +29,12 @@ class ChannelAdapter(
     private var grid: Boolean = true
     private var favorites: Set<String> = emptySet()
     private val epg = App.get().epg
+    private val prefs = App.get().prefs
     private val inflater = LayoutInflater.from(context)
     /** 网格模式下 thumb 固定高度（dp 换算后的像素值），由外部在 applyLayout 时计算 */
     private var gridThumbHeight = 0
+    /** 卡片获得焦点时回调，用于让液态玻璃背景跟随当前频道首帧 */
+    var onFocused: ((Channel) -> Unit)? = null
 
     class Holder(val root: View) : RecyclerView.ViewHolder(root)
 
@@ -64,7 +69,7 @@ class ChannelAdapter(
             override fun areContentsTheSame(oldPos: Int, newPos: Int): Boolean {
                 val new = list[newPos]
                 return oldItems[oldPos] == new &&
-                    oldFavorites.contains(new.id) == favorites.contains(new.id)
+                    oldFavorites.contains(new.favKey) == favorites.contains(new.favKey)
             }
         })
         diff.dispatchUpdatesTo(this)
@@ -76,6 +81,11 @@ class ChannelAdapter(
     fun notifyChannel(id: String) {
         val index = items.indexOfFirst { it.id == id }
         if (index >= 0) notifyItemChanged(index)
+    }
+
+    /** 线路检测结果出来后，刷新这些卡片上的速度点和 IP 标签 */
+    fun notifyChannels(ids: Set<String>) {
+        items.forEachIndexed { index, c -> if (c.id in ids) notifyItemChanged(index) }
     }
 
     override fun getItemCount(): Int = items.size
@@ -106,11 +116,13 @@ class ChannelAdapter(
             onLongClick(c)
             true
         }
-        Ui.focusScale(holder.root, if (grid) 1.04f else 1.02f)
+        Ui.focusScale(holder.root, if (grid) 1.04f else 1.02f) { hasFocus ->
+            if (hasFocus) onFocused?.invoke(c)
+        }
     }
 
     private fun bindGrid(v: View, c: Channel) {
-        val faved = favorites.contains(c.id)
+        val faved = favorites.contains(c.favKey)
         val shortName = Ui.shortName(c.name)
         v.findViewById<TextView>(R.id.name).text = Ui.displayName(c.name)
         v.findViewById<TextView>(R.id.logo).apply {
@@ -163,10 +175,58 @@ class ChannelAdapter(
             epg.hasData -> "暂无节目信息"
             else -> c.groupName
         }
+
+        bindNetInfo(v, c)
+    }
+
+    /** 聚合标记、连接速度圆点、IPv4/IPv6 标签 */
+    private fun bindNetInfo(v: View, c: Channel) {
+        // 聚合标记不受开关影响：只要同名频道有多个来源就显示
+        v.findViewById<TextView>(R.id.aggTag).visibility =
+            if (c.variants.isNotEmpty()) View.VISIBLE else View.GONE
+
+        val on = prefs.netInfoEnabled
+        val speed = v.findViewById<TextView>(R.id.speedText)
+        val best = if (on) bestProbe(c) else null
+        if (best == null) {
+            speed.visibility = View.GONE
+        } else {
+            speed.text = if (best.ok) "${best.ttfbMs}ms" else "超时"
+            speed.setTextColor(speedColor(StreamProbe.levelOf(best)))
+            speed.visibility = View.VISIBLE
+        }
+
+        val ip = v.findViewById<TextView>(R.id.ipTag)
+        val family = if (on) StreamProbe.cachedFamily(App.get().channels.playUrlFor(c)) else null
+        ip.text = when (family) {
+            StreamProbe.Family.V4 -> "IPv4"
+            StreamProbe.Family.V6 -> "IPv6"
+            else -> ""
+        }
+        ip.visibility =
+            if (family == null || family == StreamProbe.Family.UNKNOWN) View.GONE else View.VISIBLE
+    }
+
+    /**
+     * 卡片展示的检测结果：所有已检测来源中最快的可用结果；全部失败时返回一条失败结果（显示“超时”）；
+     * 未检测返回 null（不显示）
+     */
+    private fun bestProbe(c: Channel): StreamProbe.ProbeResult? {
+        val probed = c.allVariants.mapNotNull { StreamProbe.cached(it.url) }
+        if (probed.isEmpty()) return null
+        return probed.filter { it.ok }.minByOrNull { it.ttfbMs }
+            ?: probed.maxByOrNull { it.checkedAt }
+    }
+
+    /** ms 文字颜色：绿 / 黄 / 红，与 StreamProbe 的分级一致 */
+    private fun speedColor(level: StreamProbe.Level): Int = when (level) {
+        StreamProbe.Level.GOOD -> 0xFF2EBD6B.toInt()
+        StreamProbe.Level.FAIR -> 0xFFF5B82E.toInt()
+        else -> 0xFFE5484D.toInt()
     }
 
     private fun bindRow(v: View, c: Channel) {
-        val faved = favorites.contains(c.id)
+        val faved = favorites.contains(c.favKey)
         v.findViewById<TextView>(R.id.name).text = Ui.displayName(c.name)
         v.findViewById<TextView>(R.id.number).text = String.format("%03d", c.number)
 

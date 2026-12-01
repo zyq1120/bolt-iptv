@@ -9,13 +9,28 @@ data class Channel(
     val group: String,
     val url: String,
     val sourceId: String,
-    val number: Int = 0
+    val number: Int = 0,
+    /** 同名频道的其它来源/地址（聚合后才有，第一项是本卡片的代表地址）；未聚合时为空 */
+    val variants: List<Channel> = emptyList()
 ) {
     val groupName: String
         get() = group.ifBlank { DEFAULT_GROUP }
 
+    /** 收藏与聚合使用的规范化键：去掉分辨率后缀和空白，忽略大小写 */
+    val favKey: String
+        get() = normalizeKey(name)
+
+    /** 所有可播放的条目：聚合时为各来源，否则只有自己 */
+    val allVariants: List<Channel>
+        get() = if (variants.isEmpty()) listOf(this) else variants
+
     companion object {
         const val DEFAULT_GROUP = "未分组"
+
+        private val resSuffix = Regex("""\s*[（(]?\s*(1080[PIpi]|720[PIpi]|2160[PIpi]|4K|8K|UHD|高清|超高清|标清|HD)\s*[)）]?\s*$""")
+
+        fun normalizeKey(name: String): String =
+            name.replace(resSuffix, "").replace(Regex("\\s+"), "").lowercase()
     }
 }
 

@@ -5,11 +5,27 @@
     android:layout_height="match_parent"
     android:background="@drawable/bg_main">
 
+    <!-- 液态玻璃背景：当前频道首帧（模糊）铺满，玻璃面板透出它 -->
+    <ImageView
+        android:id="@+id/backdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="centerCrop"
+        android:visibility="gone" />
+
+    <!-- 半透明浅色遮罩，保证深浅不一的画面上文字仍可读 -->
+    <View
+        android:id="@+id/backdropScrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#59F3F5F9"
+        android:visibility="gone" />
+
     <FrameLayout
         android:id="@+id/content"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:paddingTop="64dp" />
+        android:layout_height="match_parent" />
 
     <!-- 导航胶囊：底层是跟随焦点滑动的游标，上层是四项文字 -->
     <FrameLayout

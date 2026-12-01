@@ -7,22 +7,24 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="96dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingTop="14dp"
         android:paddingStart="40dp"
         android:paddingEnd="40dp">
 
+        <!-- 标题、刷新按钮与顶部导航胶囊同一行（胶囊 marginTop 14dp、高 48dp）；副标题放在下方 -->
         <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
             <TextView
                 android:id="@+id/title"
-                android:layout_width="match_parent"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_weight="1"
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="全部频道"
@@ -30,61 +32,28 @@
                 android:textSize="33sp"
                 android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/subtitle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="共 0 个频道"
-                android:textColor="@color/text_secondary"
-                android:textSize="13sp" />
+            <ImageView
+                android:id="@+id/btnRefresh"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/bg_round_button"
+                android:clickable="true"
+                android:contentDescription="刷新"
+                android:focusable="true"
+                android:padding="12dp"
+                android:src="@drawable/ic_refresh"
+                app:tint="@color/round_icon_tint" />
         </LinearLayout>
 
         <TextView
-            android:id="@+id/btnCategory"
+            android:id="@+id/subtitle"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginStart="12dp"
-            android:background="@drawable/bg_button"
-            android:clickable="true"
-            android:ellipsize="end"
-            android:focusable="true"
-            android:gravity="center"
-            android:maxLines="1"
-            android:maxWidth="260dp"
-            android:paddingStart="18dp"
-            android:paddingEnd="18dp"
-            android:text="频道分类：全部频道"
-            android:textColor="@color/button_label_tint"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="共 0 个频道"
+            android:textColor="@color/text_secondary"
             android:textSize="13sp" />
-
-        <TextView
-            android:id="@+id/btnRandom"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginStart="10dp"
-            android:background="@drawable/bg_button"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:paddingStart="18dp"
-            android:paddingEnd="18dp"
-            android:text="随机播放"
-            android:textColor="@color/button_label_tint"
-            android:textSize="13sp" />
-
-        <ImageView
-            android:id="@+id/btnRefresh"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_marginStart="10dp"
-            android:background="@drawable/bg_round_button"
-            android:clickable="true"
-            android:contentDescription="刷新"
-            android:focusable="true"
-            android:padding="12dp"
-            android:src="@drawable/ic_refresh"
-            app:tint="@color/round_icon_tint" />
     </LinearLayout>
 
     <FrameLayout

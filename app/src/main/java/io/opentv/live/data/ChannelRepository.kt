@@ -110,14 +110,18 @@ class ChannelRepository(private val context: Context, private val prefs: Prefs) 
 
     private fun applyChannels(list: List<Channel>, persist: Boolean = true) {
         rawChannels = list
+        migrateFavoritesIfNeeded(list)
         val filtered = list.filter { c ->
             val name = c.name
             !(prefs.filterSd && isSd(name)) && !(prefs.filterAvs && isAvs(name))
-        }.mapIndexed { i, c -> c.copy(number = i + 1) }
+        }
+        // 同名频道合并成一张卡片（可在设置里关闭）；收藏和聚合都按规范化名称
+        val grouped = if (prefs.mergeSameName) mergeByName(filtered) else filtered
+        val merged = grouped.mapIndexed { i, c -> c.copy(number = i + 1) }
 
-        channels = filtered
+        channels = merged
         val ordered = LinkedHashSet<String>()
-        filtered.forEach { ordered.add(it.groupName) }
+        merged.forEach { ordered.add(it.groupName) }
         val head = ordered.filter { it != M3uParser.GROUP_4K }
         groups = if (ordered.contains(M3uParser.GROUP_4K)) head + M3uParser.GROUP_4K else head
         if (persist) saveCache()
@@ -126,7 +130,8 @@ class ChannelRepository(private val context: Context, private val prefs: Prefs) 
     private fun saveCache() {
         runCatching {
             val arr = JSONArray()
-            channels.forEach { c ->
+            // 缓存原始列表（未合并），启动时重新合并，避免聚合结果丢失来源
+            rawChannels.forEach { c ->
                 arr.put(
                     JSONObject()
                         .put("id", c.id)
@@ -272,7 +277,7 @@ class ChannelRepository(private val context: Context, private val prefs: Prefs) 
         if (group != null && group.isNotBlank() && group != GROUP_ALL) {
             list = list.filter { it.groupName == group }
         }
-        if (fav != null) list = list.filter { fav.contains(it.id) }
+        if (fav != null) list = list.filter { fav.contains(it.favKey) }
         if (query.isNotBlank()) {
             val q = query.trim().lowercase(Locale.ROOT)
             list = list.filter {
@@ -283,6 +288,41 @@ class ChannelRepository(private val context: Context, private val prefs: Prefs) 
         }
         return list
     }
+
+    /** 按规范化名称合并：同名频道合成一张卡片，第一条为代表，其余（地址不同的）进 variants */
+    private fun mergeByName(list: List<Channel>): List<Channel> {
+        val buckets = LinkedHashMap<String, MutableList<Channel>>()
+        list.forEach { buckets.getOrPut(it.favKey) { ArrayList() }.add(it) }
+        return buckets.values.map { members ->
+            val first = members[0]
+            val distinct = members.map { it.copy(variants = emptyList()) }.distinctBy { it.url }
+            if (distinct.size <= 1) first else first.copy(variants = distinct)
+        }
+    }
+
+    /** 收藏从「频道 id」迁移为「规范化名称」，只做一次；频道列表为空时等下次再做 */
+    private fun migrateFavoritesIfNeeded(list: List<Channel>) {
+        if (prefs.favKeysMigrated || list.isEmpty()) return
+        val oldIds = prefs.favorites
+        val keys = HashSet<String>()
+        list.forEach { if (oldIds.contains(it.id)) keys.add(it.favKey) }
+        prefs.replaceFavorites(keys)
+        prefs.favKeysMigrated = true
+    }
+
+    /** 聚合卡片的地址顺序：已检测且可用的按首包时间从快到慢，未检测的排在后面 */
+    fun orderedUrls(channel: Channel): List<String> =
+        channel.allVariants
+            .sortedBy { v -> StreamProbe.cached(v.url)?.takeIf { it.ok }?.ttfbMs ?: Long.MAX_VALUE }
+            .map { it.url }
+            .distinct()
+
+    /** 播放用地址：最快可用的来源，没有聚合时就是本频道地址 */
+    fun playUrlFor(channel: Channel): String = orderedUrls(channel).firstOrNull() ?: channel.url
+
+    /** 当前地址失败后切到同组的下一个地址；没有则返回 null */
+    fun alternativeUrl(channel: Channel, failedUrl: String): String? =
+        orderedUrls(channel).firstOrNull { it != failedUrl }
 
     fun findById(id: String): Channel? = channels.firstOrNull { it.id == id }
 

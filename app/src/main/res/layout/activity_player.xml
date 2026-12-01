@@ -65,6 +65,23 @@
         android:textSize="14sp"
         android:visibility="gone" />
 
+    <!-- 换台台号提示：换台时在顶部短暂出现，不弹出完整信息面板 -->
+    <TextView
+        android:id="@+id/channelHint"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal|top"
+        android:layout_marginTop="40dp"
+        android:background="@drawable/bg_overlay_panel"
+        android:paddingStart="20dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="10dp"
+        android:textColor="@color/text_primary"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <!-- 底部白色玻璃信息面板 -->
     <LinearLayout
         android:id="@+id/bottomBar"
@@ -155,48 +172,13 @@
                     android:layout_weight="1"
                     android:orientation="vertical">
 
-                    <TextView
-                        android:id="@+id/nowTitle"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="暂无节目信息"
-                        android:textColor="@color/text_primary"
-                        android:textSize="16sp"
-                        android:textStyle="bold" />
-
+                    <!-- 节目条：上一个 / 当前 / 下一个，由 PlayerActivity.updateEpgProgress 填充 -->
                     <LinearLayout
+                        android:id="@+id/epgStrip"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="5dp"
                         android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:background="@drawable/bg_live_chip"
-                            android:paddingStart="6dp"
-                            android:paddingTop="1dp"
-                            android:paddingEnd="6dp"
-                            android:paddingBottom="1dp"
-                            android:text="直播"
-                            android:textColor="@color/accent"
-                            android:textSize="11sp" />
-
-                        <TextView
-                            android:id="@+id/nowTime"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="8dp"
-                            android:layout_weight="1"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:text=""
-                            android:textColor="#9AA3AF"
-                            android:textSize="11sp" />
-                    </LinearLayout>
+                        android:orientation="horizontal" />
 
                     <ProgressBar
                         android:id="@+id/progress"
@@ -348,8 +330,8 @@
         android:id="@+id/toastText"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="center_horizontal|bottom"
-        android:layout_marginBottom="240dp"
+        android:layout_gravity="center_horizontal|top"
+        android:layout_marginTop="96dp"
         android:background="@drawable/bg_overlay_panel"
         android:paddingStart="20dp"
         android:paddingTop="10dp"
