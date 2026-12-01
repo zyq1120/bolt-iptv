@@ -46,6 +46,8 @@ import io.opentv.live.player.FreeTVRenderersFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -1251,8 +1253,8 @@ class PlayerActivity : AppCompatActivity() {
         showToast("正在测速…")
         netScope.launch {
             urls.filter { StreamProbe.isSupported(it) }
-                .map { url -> kotlinx.coroutines.async { StreamProbe.probe(url) } }
-                .forEach { it.await() }
+                .map { url -> async { StreamProbe.probe(url) } }
+                .awaitAll()
             if (current?.id == channel.id) showSourceLines()
         }
     }

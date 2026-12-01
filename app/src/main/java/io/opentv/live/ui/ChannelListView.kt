@@ -279,22 +279,6 @@ class ChannelListView(context: Context) : LinearLayout(context) {
         }
     }
 
-    private fun showCategoryDialog() {
-        val groups = buildGroups()
-        val labels = groups.map { "${it.label}（${it.count}）" }.toTypedArray()
-        val checked = groups.indexOfFirst { it.key == selectedKey }.coerceAtLeast(0)
-        AlertDialog.Builder(context, R.style.Theme_FreeTV_Dialog)
-            .setTitle("频道分类")
-            .setSingleChoiceItems(labels, checked) { dialog, which ->
-                dialog.dismiss()
-                selectedKey = groups[which].key
-                refresh()
-                channelList.post { focusFirstChannel() }
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
     /** 收藏已独立成顶部导航页，这里只切换数据来源 */
     fun setFavoritesOnly(on: Boolean) {
         if (favoritesOnly == on) return
