@@ -41,7 +41,13 @@ import io.opentv.live.R
 import io.opentv.live.data.Channel
 import io.opentv.live.data.ChannelRepository
 import io.opentv.live.data.Program
+import io.opentv.live.data.StreamProbe
 import io.opentv.live.player.FreeTVRenderersFactory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @UnstableApi
@@ -110,6 +116,11 @@ class PlayerActivity : AppCompatActivity() {
     private val failedUrls = HashSet<String>()
     /** 当前正在播放的地址，出错时记入 failedUrls */
     private var playingUrl: String? = null
+    /** 用户在「线路」面板手动选中的地址；切到别的频道时清空，为 null 时跟随自动最快 */
+    private var manualUrl: String? = null
+
+    /** 线路测速用的协程作用域，随页面销毁取消 */
+    private val netScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     /** 挂在当前活动播放器上；换台接管时要在新旧播放器间转移 */
     private val playerListener = object : Player.Listener {
@@ -278,6 +289,7 @@ class PlayerActivity : AppCompatActivity() {
         listOf(
             "频道列表" to { toggleSide() },
             "收藏" to { toggleFavorite() },
+            "线路" to { hideBars(); showSourceLines() },
             "更多" to { hideBars(); showPlayMenu() }
         ).forEach { (label, action) ->
             val tv = Ui.actionButton(this, label)
@@ -314,10 +326,11 @@ class PlayerActivity : AppCompatActivity() {
             .build()
     }
 
-    /** 本次要播的地址：只对当前频道跳过本轮已失败的来源；其它频道（如预热）直接取最快地址 */
+    /** 本次要播的地址：手动选了线路就优先用它；否则跳过本轮已失败的来源取最快；其它频道（如预热）直接取最快地址 */
     private fun pickUrl(channel: Channel): String {
         val fallback = repo.playUrlFor(channel)
         if (channel.id != current?.id) return fallback
+        manualUrl?.takeIf { it !in failedUrls }?.let { return it }
         return repo.orderedUrls(channel).firstOrNull { it !in failedUrls } ?: fallback
     }
 
@@ -353,6 +366,10 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun tune(channel: Channel, manual: Boolean, reason: TuneReason = TuneReason.USER_SWITCH) {
         tuneReason = reason
+        if (channel.id != current?.id) {
+            // 换到别的频道，手动选的线路跟着频道走，不应该沿用
+            manualUrl = null
+        }
         current = channel
         prefs.lastChannelId = channel.id
         if (reason != TuneReason.ERROR_RETRY) {
@@ -1189,6 +1206,57 @@ class PlayerActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    /** 聚合卡片按测速结果取对应变体的来源名，用于线路面板展示 */
+    private fun sourceNameFor(channel: Channel, url: String): String {
+        val variant = channel.allVariants.firstOrNull { it.url == url } ?: return "未知来源"
+        return repo.sources.firstOrNull { it.id == variant.sourceId }?.name ?: "未知来源"
+    }
+
+    private fun sourceLineLabels(channel: Channel, urls: List<String>): List<String> =
+        urls.map { url ->
+            val r = StreamProbe.cached(url)
+            val speed = when {
+                r == null -> "未测速"
+                r.ok -> "${r.ttfbMs}ms"
+                else -> "超时"
+            }
+            val mark = if (url == playingUrl) "▶ " else "　"
+            "$mark${sourceNameFor(channel, url)}　$speed"
+        }
+
+    /** 底部「线路」按钮：列出聚合卡片的全部来源及测速结果，点选切换，当前播放的标出来 */
+    private fun showSourceLines() {
+        val channel = current ?: return
+        val urls = repo.orderedUrls(channel)
+        if (urls.size <= 1) {
+            showToast("该频道没有其它线路")
+            return
+        }
+        AlertDialog.Builder(this, R.style.Theme_FreeTV_Dialog)
+            .setTitle("选择线路")
+            .setItems(sourceLineLabels(channel, urls).toTypedArray()) { _, which ->
+                val url = urls[which]
+                if (url != playingUrl) {
+                    manualUrl = url
+                    failedUrls.remove(url)
+                    tune(channel, true, TuneReason.USER_SWITCH)
+                }
+            }
+            .setNeutralButton("重新测速") { _, _ -> probeLines(channel, urls) }
+            .show()
+    }
+
+    /** 并发重新测速后刷新线路面板；该频道已切走就不再弹出 */
+    private fun probeLines(channel: Channel, urls: List<String>) {
+        showToast("正在测速…")
+        netScope.launch {
+            urls.filter { StreamProbe.isSupported(it) }
+                .map { url -> kotlinx.coroutines.async { StreamProbe.probe(url) } }
+                .forEach { it.await() }
+            if (current?.id == channel.id) showSourceLines()
+        }
+    }
+
     private fun showPlayMenu() {
         val items = arrayOf("音轨切换", "画面比例", "播放信息", "重新连接")
         AlertDialog.Builder(this, R.style.Theme_FreeTV_Dialog)
@@ -1231,6 +1299,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        netScope.cancel()
         spare?.release()
         spare = null
         player.release()
